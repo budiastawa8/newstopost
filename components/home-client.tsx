@@ -362,7 +362,7 @@ export function HomeClient({
   const content = (
     <>
       <div className="grid gap-4 sm:gap-6 lg:grid-cols-[360px_1fr]">
-        <Card>
+        <Card className={slides.length > 0 ? "order-2 lg:order-1" : "order-1"}>
           <CardHeader className="space-y-1 p-4 sm:p-6">
             <CardTitle>Generate</CardTitle>
             <CardDescription>
@@ -435,22 +435,6 @@ export function HomeClient({
             ) : null}
 
             {slides.length > 0 ? (
-              <SlidePhotoManager
-                slides={slides}
-                imagePool={imagePool}
-                generationKey={generationKey || sourceUrl || undefined}
-                disabled={loading || exporting}
-                onSetCover={handleSetCover}
-                onMovePhoto={handleMovePhoto}
-                onSetPhoto={handleSetPhoto}
-                onAddUserPhotos={handleAddUserPhotos}
-                onRemoveUserPhoto={handleRemoveUserPhoto}
-                onAddPhotoSlide={handleAddPhotoSlide}
-                onError={setError}
-              />
-            ) : null}
-
-            {slides.length > 0 ? (
               <FontScaleControl
                 value={fontScale}
                 disabled={loading || exporting}
@@ -472,7 +456,7 @@ export function HomeClient({
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className={slides.length > 0 ? "order-1 lg:order-2" : "order-2"}>
           <CardHeader className="space-y-1 p-4 sm:p-6">
             <CardTitle>Preview</CardTitle>
             <CardDescription>
@@ -481,7 +465,7 @@ export function HomeClient({
                 : "Hasil carousel akan muncul di sini setelah generate."}
             </CardDescription>
           </CardHeader>
-          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+          <CardContent className="space-y-5 p-4 pt-0 sm:p-6 sm:pt-0">
             {loading ? (
               <PreviewSkeleton
                 message={
@@ -498,6 +482,19 @@ export function HomeClient({
               </div>
             ) : (
               <div className="space-y-5">
+                <SlidePhotoManager
+                  slides={slides}
+                  imagePool={imagePool}
+                  generationKey={generationKey || sourceUrl || undefined}
+                  disabled={loading || exporting}
+                  onSetCover={handleSetCover}
+                  onMovePhoto={handleMovePhoto}
+                  onSetPhoto={handleSetPhoto}
+                  onAddUserPhotos={handleAddUserPhotos}
+                  onRemoveUserPhoto={handleRemoveUserPhoto}
+                  onAddPhotoSlide={handleAddPhotoSlide}
+                  onError={setError}
+                />
                 <CarouselPreview
                   key={generationKey || sourceUrl || "preview"}
                   ref={previewRef}

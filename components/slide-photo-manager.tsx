@@ -202,8 +202,7 @@ export function SlidePhotoManager({
         />
         <Button
           type="button"
-          variant="outline"
-          size="sm"
+          className="w-full sm:w-auto"
           disabled={busy || userPhotos.length >= MAX_USER_PHOTOS}
           onClick={() => fileInputRef.current?.click()}
         >
