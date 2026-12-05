@@ -27,7 +27,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { buildSlides } from "@/lib/build-slides";
+import { MAX_TOTAL_SLIDES, buildSlides } from "@/lib/build-slides";
 import { captureStoryToPngDataUrl } from "@/lib/capture-story";
 import {
   DEFAULT_COVER_LABEL,
@@ -51,7 +51,10 @@ import {
 import {
   collectImagePool,
   getCoverImageUrl,
+  insertPhotoSlide,
+  mergeImagePool,
   movePhotoSlide,
+  removeFromImagePool,
   setCoverImage,
   setPhotoSlideImage,
 } from "@/lib/slide-photos";
@@ -209,6 +212,20 @@ export function HomeClient({
 
   function handleSetPhoto(photoOrdinal: number, imageUrl: string) {
     setSlides((prev) => setPhotoSlideImage(prev, photoOrdinal, imageUrl));
+  }
+
+  function handleAddUserPhotos(dataUrls: string[]) {
+    setImagePool((prev) => mergeImagePool(prev, dataUrls));
+  }
+
+  function handleRemoveUserPhoto(imageUrl: string) {
+    setImagePool((prev) => removeFromImagePool(prev, imageUrl));
+  }
+
+  function handleAddPhotoSlide(imageUrl: string) {
+    setSlides((prev) =>
+      insertPhotoSlide(prev, imageUrl, MAX_TOTAL_SLIDES)
+    );
   }
 
   const coverSlide = slides.find((s) => s.kind === "cover");
@@ -417,7 +434,7 @@ export function HomeClient({
               />
             ) : null}
 
-            {slides.length > 0 && imagePool.length > 0 ? (
+            {slides.length > 0 ? (
               <SlidePhotoManager
                 slides={slides}
                 imagePool={imagePool}
@@ -426,6 +443,10 @@ export function HomeClient({
                 onSetCover={handleSetCover}
                 onMovePhoto={handleMovePhoto}
                 onSetPhoto={handleSetPhoto}
+                onAddUserPhotos={handleAddUserPhotos}
+                onRemoveUserPhoto={handleRemoveUserPhoto}
+                onAddPhotoSlide={handleAddPhotoSlide}
+                onError={setError}
               />
             ) : null}
 

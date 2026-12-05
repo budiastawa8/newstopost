@@ -8,6 +8,7 @@ import {
   type MotionStyle,
   type MotionTone,
 } from "@/lib/motion-brief";
+import { ROUTE_HARD_BUDGET_MS } from "@/lib/runtime";
 import { scrapeArticle } from "@/lib/scrape";
 import type { ApiErrorBody, SummarizeResult } from "@/lib/types";
 
@@ -45,6 +46,9 @@ function isTone(value: unknown): value is MotionTone {
 }
 
 export async function POST(request: Request) {
+  const routeStartedAt = Date.now();
+  const routeDeadlineMs = routeStartedAt + ROUTE_HARD_BUDGET_MS;
+
   try {
     let body: MotionBriefRequestBody;
     try {
@@ -87,12 +91,23 @@ export async function POST(request: Request) {
     const cta = typeof body.cta === "string" ? body.cta : undefined;
     const durationSec = normalizeMotionDurationSec(body.durationSec);
 
+    if (routeDeadlineMs - Date.now() < 5_000) {
+      return NextResponse.json(
+        {
+          error:
+            "Waktu habis saat scrape. Coba tempel teks berita, atau generate ulang.",
+        } satisfies ApiErrorBody,
+        { status: 504 }
+      );
+    }
+
     const copy = await generateMotionCopy({
       text,
       title: title || undefined,
       tone,
       cta,
       durationSec,
+      deadlineMs: routeDeadlineMs,
     });
 
     const summary: SummarizeResult = {

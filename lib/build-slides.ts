@@ -1,7 +1,7 @@
 import { normalizeImageUrl } from "@/lib/slide-photos";
 import type { ScrapeResult, SlideModel, SummarizeResult } from "@/lib/types";
 
-const MAX_TOTAL_SLIDES = 5;
+export const MAX_TOTAL_SLIDES = 5;
 
 export function buildSlides(
   scrape: ScrapeResult,

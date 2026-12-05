@@ -1,4 +1,7 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import {
+  GoogleGenerativeAI,
+  type GenerationConfig,
+} from "@google/generative-ai";
 import {
   DEFAULT_PARAGRAPH_COUNT,
   normalizeParagraphCount,
@@ -22,7 +25,8 @@ const MIN_HASHTAGS = 5;
 const MAX_HASHTAGS = 12;
 /** Di Vercel retry panjang = 504 FUNCTION_INVOCATION_TIMEOUT. */
 const MAX_ATTEMPTS_PER_MODEL = isVercel ? 2 : 3;
-const PER_CALL_TIMEOUT_MS = isVercel ? 18_000 : 45_000;
+/** Timeout per panggilan; thinking model sering >15s saat padat. */
+const PER_CALL_TIMEOUT_MS = isVercel ? 22_000 : 45_000;
 
 /**
  * Urutan model: lite dulu (lebih stabil saat high-demand), lalu 3.6.
@@ -32,9 +36,41 @@ const PER_CALL_TIMEOUT_MS = isVercel ? 18_000 : 45_000;
 const MODEL_CANDIDATES = [
   process.env.GEMINI_MODEL?.trim(),
   "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
   "gemini-3.6-flash",
   ...(isVercel ? [] : ["gemini-3.8-flash"]),
 ].filter((id, index, arr): id is string => Boolean(id) && arr.indexOf(id) === index);
+
+type GeminiGenerationConfig = {
+  temperature: number;
+  responseMimeType: "application/json";
+  maxOutputTokens?: number;
+  /** Diteruskan ke REST API (SDK lama belum mengetik field ini). */
+  thinkingConfig?: { thinkingLevel: "minimal" | "low" };
+};
+
+/**
+ * Gemini 3.x selalu thinking. Flash-lite default sudah minimal — jangan override
+ * (beberapa model menolak thinkingLevel yang tidak didukung → 400).
+ * Untuk 3.6/3.8 turunkan dari default medium ke low agar lebih cepat.
+ */
+function buildGenerationConfig(
+  modelId: string,
+  temperature: number
+): GeminiGenerationConfig {
+  const config: GeminiGenerationConfig = {
+    temperature,
+    responseMimeType: "application/json",
+    maxOutputTokens: 4_096,
+  };
+
+  if (/gemini-3\./i.test(modelId) && !/flash-lite/i.test(modelId)) {
+    config.thinkingConfig = { thinkingLevel: "low" };
+  }
+
+  // SDK lama belum mengetik thinkingConfig; REST API Gemini 3 menerimanya.
+  return config as GenerationConfig;
+}
 
 function getApiKey(): string {
   const key = process.env.GEMINI_API_KEY;
@@ -188,28 +224,56 @@ function validateSummarizePayload(
   return { points, caption, hashtags: unique, titleHighlights: [] };
 }
 
-function isRetryableGeminiError(error: unknown): boolean {
-  const status = (error as { status?: number })?.status;
-  if (status === 429 || status === 503 || status === 504) return true;
+function geminiErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error ?? "");
+}
 
-  const message =
-    error instanceof Error ? error.message : String(error ?? "");
-  return /503|429|high demand|unavailable|resource.?exhausted|try again|overloaded|quota|timeout|aborted/i.test(
-    message
+function isAuthGeminiError(error: unknown): boolean {
+  const status = (error as { status?: number })?.status;
+  if (status === 401 || status === 403) return true;
+  return /API[_ ]?key|API_KEY_INVALID|PERMISSION_DENIED|not valid|401|403/i.test(
+    geminiErrorMessage(error)
   );
+}
+
+function isCapacityGeminiError(error: unknown): boolean {
+  const status = (error as { status?: number })?.status;
+  if (status === 429 || status === 503) return true;
+  return /503|429|high demand|unavailable|resource.?exhausted|overloaded|quota|try again later/i.test(
+    geminiErrorMessage(error)
+  );
+}
+
+function isTimeoutGeminiError(error: unknown): boolean {
+  const status = (error as { status?: number })?.status;
+  if (status === 504) return true;
+  return /timeout|aborted|deadline|ETIMEDOUT|hang up/i.test(
+    geminiErrorMessage(error)
+  );
+}
+
+function isRetryableGeminiError(error: unknown): boolean {
+  return isCapacityGeminiError(error) || isTimeoutGeminiError(error);
 }
 
 /** Respons JSON Gemini yang belum valid — boleh dicoba ulang. */
 function isValidationGeminiError(error: unknown): boolean {
-  const message =
-    error instanceof Error ? error.message : String(error ?? "");
   return /paragraf|poin|Caption|Hashtag|Headline|JSON|Respons Gemini|hook|facts|outro|\.vo|onScreen|menggantung|Field |bukan objek/i.test(
-    message
+    geminiErrorMessage(error)
   );
 }
 
 function shouldRetryGeminiAttempt(error: unknown): boolean {
   return isRetryableGeminiError(error) || isValidationGeminiError(error);
+}
+
+/**
+ * Capacity/503: segera pindah model (retry di model yang sama sering sia-sia).
+ * Validation/timeout: boleh retry di model yang sama.
+ */
+function maxAttemptsForError(error: unknown): number {
+  if (isCapacityGeminiError(error)) return 1;
+  return MAX_ATTEMPTS_PER_MODEL;
 }
 
 /**
@@ -223,18 +287,27 @@ function throwMappedGeminiFailure(
     invalidMessage: string;
   }
 ): never {
-  const message =
-    lastError instanceof Error
-      ? lastError.message
-      : "Gagal memanggil Gemini.";
+  const message = geminiErrorMessage(lastError) || "Gagal memanggil Gemini.";
 
-  if (/API key|permission|401|403/i.test(message)) {
-    throw Object.assign(new Error("Autentikasi Gemini gagal."), {
-      status: 401,
-    });
+  if (isAuthGeminiError(lastError) || /API key|permission|401|403/i.test(message)) {
+    throw Object.assign(
+      new Error(
+        "GEMINI_API_KEY tidak valid. Buat key baru di Google AI Studio (aistudio.google.com/apikey), tempel ke .env.local, lalu restart server."
+      ),
+      { status: 401 }
+    );
   }
 
-  if (isRetryableGeminiError(lastError)) {
+  if (isTimeoutGeminiError(lastError)) {
+    throw Object.assign(
+      new Error(
+        "Gemini terlalu lama merespons. Coba lagi sebentar, atau pakai model lebih ringan (GEMINI_MODEL=gemini-3.5-flash-lite)."
+      ),
+      { status: 504 }
+    );
+  }
+
+  if (isCapacityGeminiError(lastError) || isRetryableGeminiError(lastError)) {
     throw Object.assign(new Error(options.overloadedMessage), {
       status: 503,
     });
@@ -306,10 +379,7 @@ async function generateWithModel(
 ): Promise<SummarizeResult> {
   const model = genAI.getGenerativeModel({
     model: modelId,
-    generationConfig: {
-      temperature: 0.45,
-      responseMimeType: "application/json",
-    },
+    generationConfig: buildGenerationConfig(modelId, 0.45),
   });
 
   let lastError: unknown;
@@ -334,10 +404,8 @@ async function generateWithModel(
       return validateSummarizePayload(parsed, paragraphCount);
     } catch (error) {
       lastError = error;
-      if (
-        !shouldRetryGeminiAttempt(error) ||
-        attempt === MAX_ATTEMPTS_PER_MODEL
-      ) {
+      const maxAttempts = maxAttemptsForError(error);
+      if (!shouldRetryGeminiAttempt(error) || attempt >= maxAttempts) {
         throw error;
       }
       const delay = Math.min(
@@ -378,8 +446,12 @@ export async function summarizeArticle(
       );
     } catch (error) {
       lastError = error;
+      if (isAuthGeminiError(error)) {
+        break;
+      }
       if ((error as { status?: number }).status === 504) {
-        throw error;
+        if (remainingMs(deadline) < 3_000) throw error;
+        continue;
       }
       // Coba model berikutnya untuk overload ATAU respons JSON yang belum valid
       if (!shouldRetryGeminiAttempt(error)) {
@@ -390,7 +462,7 @@ export async function summarizeArticle(
 
   throwMappedGeminiFailure(lastError, {
     overloadedMessage:
-      "Layanan Gemini sedang padat atau lambat. Coba lagi sebentar, atau set GEMINI_MODEL=gemini-3.5-flash-lite.",
+      "Layanan Gemini sedang padat. Sudah dicoba beberapa model — coba lagi sebentar.",
     invalidMessage: "Gagal merangkum berita dengan Gemini.",
   });
 }
@@ -536,10 +608,7 @@ async function generateMotionCopyWithModel(
 ): Promise<MotionCopyResult> {
   const model = genAI.getGenerativeModel({
     model: modelId,
-    generationConfig: {
-      temperature: 0.4,
-      responseMimeType: "application/json",
-    },
+    generationConfig: buildGenerationConfig(modelId, 0.4),
   });
 
   let lastError: unknown;
@@ -564,15 +633,13 @@ async function generateMotionCopyWithModel(
       return validateMotionCopyPayload(parsed, factCount);
     } catch (error) {
       lastError = error;
-      if (
-        !shouldRetryGeminiAttempt(error) ||
-        attempt === MAX_ATTEMPTS_PER_MODEL
-      ) {
+      const maxAttempts = maxAttemptsForError(error);
+      if (!shouldRetryGeminiAttempt(error) || attempt >= maxAttempts) {
         throw error;
       }
       const delay = Math.min(
         remainingMs(deadline) - 1_500,
-        400 * 2 ** (attempt - 1) + Math.floor(Math.random() * 200)
+        500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250)
       );
       if (delay < 200) throw error;
       await sleep(delay);
@@ -589,6 +656,8 @@ export async function generateMotionCopy(input: {
   cta?: string;
   durationSec?: number;
   factCount?: number;
+  /** Soft deadline absolut (ms epoch); default = sekarang + SUMMARIZE_BUDGET_MS. */
+  deadlineMs?: number;
 }): Promise<MotionCopyResult> {
   const text = input.text.trim();
   if (!text) {
@@ -615,7 +684,11 @@ export async function generateMotionCopy(input: {
     cta,
     pacing: { ...pacing, factCount },
   });
-  const deadline = Date.now() + SUMMARIZE_BUDGET_MS;
+  const defaultDeadline = Date.now() + SUMMARIZE_BUDGET_MS;
+  const deadline =
+    typeof input.deadlineMs === "number" && Number.isFinite(input.deadlineMs)
+      ? Math.min(input.deadlineMs, defaultDeadline)
+      : defaultDeadline;
 
   let lastError: unknown;
 
@@ -638,11 +711,18 @@ export async function generateMotionCopy(input: {
       return copy;
     } catch (error) {
       lastError = error;
+      if (isAuthGeminiError(error)) {
+        lastError = error;
+        break;
+      }
       if ((error as { status?: number }).status === 504) {
-        throw error;
+        // Timeout model: masih coba kandidat berikutnya jika ada sisa waktu
+        if (remainingMs(deadline) < 3_000) throw error;
+        continue;
       }
       if ((error as { status?: number }).status === 400) {
-        throw error;
+        lastError = error;
+        break;
       }
       if (!shouldRetryGeminiAttempt(error)) {
         break;
@@ -652,7 +732,7 @@ export async function generateMotionCopy(input: {
 
   throwMappedGeminiFailure(lastError, {
     overloadedMessage:
-      "Layanan Gemini sedang padat atau lambat. Coba lagi sebentar, atau set GEMINI_MODEL=gemini-3.5-flash-lite.",
+      "Layanan Gemini sedang padat. Sudah dicoba beberapa model — coba lagi sebentar.",
     invalidMessage: "Gagal membuat naskah Motion Graphic dengan Gemini.",
   });
 }
@@ -742,10 +822,7 @@ async function generateFreeCopyWithModel(
 ): Promise<FreeDesignCopyResult> {
   const model = genAI.getGenerativeModel({
     model: modelId,
-    generationConfig: {
-      temperature: 0.7,
-      responseMimeType: "application/json",
-    },
+    generationConfig: buildGenerationConfig(modelId, 0.7),
   });
 
   let lastError: unknown;
@@ -770,10 +847,8 @@ async function generateFreeCopyWithModel(
       return validateFreeDesignCopyPayload(parsed);
     } catch (error) {
       lastError = error;
-      if (
-        !shouldRetryGeminiAttempt(error) ||
-        attempt === MAX_ATTEMPTS_PER_MODEL
-      ) {
+      const maxAttempts = maxAttemptsForError(error);
+      if (!shouldRetryGeminiAttempt(error) || attempt >= maxAttempts) {
         throw error;
       }
       const delay = Math.min(
@@ -821,11 +896,14 @@ export async function generateFreeDesignCopy(input: {
       return await generateFreeCopyWithModel(genAI, modelId, prompt, deadline);
     } catch (error) {
       lastError = error;
+      if (isAuthGeminiError(error)) {
+        break;
+      }
       if ((error as { status?: number }).status === 504) {
         throw error;
       }
       if ((error as { status?: number }).status === 400) {
-        throw error;
+        break;
       }
       if (!shouldRetryGeminiAttempt(error)) {
         break;

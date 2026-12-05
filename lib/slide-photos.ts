@@ -160,6 +160,59 @@ export function setPhotoSlideImage(
   });
 }
 
+/** Foto yang diunggah user (data URL), bukan dari artikel. */
+export function isUserUploadedImage(url: string): boolean {
+  return url.startsWith("data:image/");
+}
+
+/** Tambah URL ke pool tanpa duplikat (termasuk beda crop WordPress). */
+export function mergeImagePool(pool: string[], additions: string[]): string[] {
+  const next = [...pool];
+  const seen = new Set(next.map((url) => normalizeImageUrl(url)));
+
+  for (const raw of additions) {
+    const url = raw.trim();
+    if (!url) continue;
+    const key = normalizeImageUrl(url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(url);
+  }
+
+  return next;
+}
+
+export function removeFromImagePool(pool: string[], imageUrl: string): string[] {
+  return pool.filter((url) => !sameImageUrl(url, imageUrl));
+}
+
+export function isImageInUse(slides: SlideModel[], imageUrl: string): boolean {
+  return slides.some((slide) => {
+    if (slide.kind === "cover") return sameImageUrl(slide.imageUrl, imageUrl);
+    if (slide.kind === "photo") return sameImageUrl(slide.imageUrl, imageUrl);
+    return false;
+  });
+}
+
+/**
+ * Sisipkan slide foto di akhir carousel.
+ * Tidak menambah jika sudah mencapai batas, atau URL yang sama sudah jadi slide foto.
+ */
+export function insertPhotoSlide(
+  slides: SlideModel[],
+  imageUrl: string,
+  maxSlides: number
+): SlideModel[] {
+  const url = imageUrl.trim();
+  if (!url) return slides;
+  if (slides.length >= maxSlides) return slides;
+  const already = slides.some(
+    (slide) => slide.kind === "photo" && sameImageUrl(slide.imageUrl, url)
+  );
+  if (already) return slides;
+  return [...slides, { kind: "photo", imageUrl: url }];
+}
+
 export function unusedImages(
   pool: string[],
   slides: SlideModel[]
