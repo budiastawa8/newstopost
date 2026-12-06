@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { safeFetch } from "@/lib/safe-fetch";
 import { FETCH_FAST_MS, FETCH_HTML_MS } from "@/lib/runtime";
 import type { ScrapeResult } from "@/lib/types";
 
@@ -132,10 +133,9 @@ export async function fetchText(
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(url, {
+    const response = await safeFetch(url, {
       signal: controller.signal,
       headers,
-      redirect: "follow",
     });
     const text = await response.text();
     return {

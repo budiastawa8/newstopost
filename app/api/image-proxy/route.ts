@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { safeFetch } from "@/lib/safe-fetch";
 import type { ApiErrorBody } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -41,14 +42,13 @@ export async function GET(
     const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
     try {
-      const upstream = await fetch(target, {
+      const upstream = await safeFetch(target, {
         signal: controller.signal,
         headers: {
           Accept: "image/*,*/*;q=0.8",
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         },
-        redirect: "follow",
       });
 
       if (!upstream.ok) {
