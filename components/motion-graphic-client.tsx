@@ -87,6 +87,7 @@ export function MotionGraphicClient() {
   const loading = phase === "scrape" || phase === "summarize" || phase === "compose";
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- baca localStorage setelah mount (hindari hydration mismatch)
     setLogoSrc(loadStoredLogo());
   }, []);
 

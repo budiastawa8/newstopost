@@ -105,7 +105,6 @@ async function readError(response: Response): Promise<string> {
 }
 
 export function HomeClient({
-  showLogout = false,
   embedded = false,
 }: {
   showLogout?: boolean;
@@ -142,6 +141,7 @@ export function HomeClient({
   const template = getTemplate(templateId);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- baca localStorage setelah mount (hindari hydration mismatch)
     setLogoSrc(loadStoredLogo());
     setTemplateId(loadStoredTemplateId());
     setCoverLabel(loadStoredCoverLabel());

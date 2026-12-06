@@ -30,6 +30,7 @@ export function AppShell({ showLogout = false }: { showLogout?: boolean }) {
   const [mode, setMode] = useState<AppMode>("carousel");
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- baca localStorage setelah mount (hindari hydration mismatch)
     setMode(loadStoredAppMode());
   }, []);
 

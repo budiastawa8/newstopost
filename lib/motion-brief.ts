@@ -730,11 +730,13 @@ export function toClaudeMotionBrief(brief: MotionBrief): ClaudeMotionBrief {
   };
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- signature dipertahankan untuk pemanggil
 export function motionBriefFileName(brief: MotionBrief): string {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
   return `news-brief-${stamp}.json`;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- signature dipertahankan untuk pemanggil
 export function claudeMotionBriefFileName(brief: MotionBrief): string {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
   return `news-brief-claude-${stamp}.json`;

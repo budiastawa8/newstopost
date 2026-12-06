@@ -57,7 +57,7 @@ type GeminiGenerationConfig = {
 function buildGenerationConfig(
   modelId: string,
   temperature: number
-): GeminiGenerationConfig {
+): GenerationConfig {
   const config: GeminiGenerationConfig = {
     temperature,
     responseMimeType: "application/json",
@@ -69,7 +69,7 @@ function buildGenerationConfig(
   }
 
   // SDK lama belum mengetik thinkingConfig; REST API Gemini 3 menerimanya.
-  return config as GenerationConfig;
+  return config as unknown as GenerationConfig;
 }
 
 function getApiKey(): string {

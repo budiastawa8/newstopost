@@ -58,10 +58,9 @@ export function getCachedScrape(url: string): ScrapeResult | null {
 export function setCachedScrape(url: string, value: ScrapeResult): void {
   pruneExpired();
   const key = normalizeCacheKey(url);
-  const { cacheHit: _ignored, ...rest } = value;
   memoryCache.set(key, {
     expiresAt: Date.now() + TTL_MS,
-    value: { ...rest, cacheHit: false },
+    value: { ...value, cacheHit: false },
   });
 }
 

@@ -71,10 +71,7 @@ export function GenerateProgress({
     phase === "export";
 
   useEffect(() => {
-    if (!busy) {
-      setElapsedSec(0);
-      return;
-    }
+    if (!busy) return;
     const started = Date.now();
     const timer = window.setInterval(() => {
       setElapsedSec(Math.floor((Date.now() - started) / 1000));
@@ -111,7 +108,7 @@ export function GenerateProgress({
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium text-teal-950">{headline}</p>
         <p className="shrink-0 text-xs tabular-nums text-teal-800/80">
-          {percent}% · {elapsedSec}d
+          {percent}% · {busy ? elapsedSec : 0}d
         </p>
       </div>
 

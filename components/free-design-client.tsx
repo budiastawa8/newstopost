@@ -110,6 +110,7 @@ export function FreeDesignClient() {
   const previewHeight = size.height * scale;
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- baca localStorage setelah mount (hindari hydration mismatch)
     setLogoSrc(loadStoredLogo());
     const stored = loadStoredFreeDesignId();
     setDesignId(stored);
