@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { HomeClient } from "@/components/home-client";
 import { LogoutButton } from "@/components/logout-button";
 import { MotionGraphicClient } from "@/components/motion-graphic-client";
+import { NewsWriterClient } from "@/components/news-writer-client";
 import {
   loadStoredAppMode,
   saveStoredAppMode,
@@ -23,6 +24,11 @@ const MODES: { id: AppMode; label: string; blurb: string }[] = [
     label: "News → Motion Graphic",
     blurb:
       "Tempel URL, generate brief VO + karaoke + caption IG/FB, render MP4 via Remotion (tanpa CapCut).",
+  },
+  {
+    id: "write",
+    label: "AI Penulis Berita",
+    blurb: "Isi 5W+1H, AI menyusun naskah berita siap edit.",
   },
 ];
 
@@ -83,7 +89,9 @@ export function AppShell({ showLogout = false }: { showLogout?: boolean }) {
           <h1 className="text-xl font-semibold tracking-tight text-zinc-900 sm:text-2xl">
             {mode === "carousel"
               ? "Berita jadi carousel Instagram"
-              : "Berita jadi video motion graphic"}
+              : mode === "motion"
+                ? "Berita jadi video motion graphic"
+                : "5W+1H jadi naskah berita"}
           </h1>
           <p className="max-w-xl text-sm leading-relaxed text-zinc-500 sm:text-[15px]">
             {active.blurb}
@@ -93,8 +101,10 @@ export function AppShell({ showLogout = false }: { showLogout?: boolean }) {
 
       {mode === "carousel" ? (
         <HomeClient embedded showLogout={false} />
-      ) : (
+      ) : mode === "motion" ? (
         <MotionGraphicClient />
+      ) : (
+        <NewsWriterClient />
       )}
     </div>
   );

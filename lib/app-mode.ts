@@ -1,4 +1,4 @@
-export type AppMode = "carousel" | "motion";
+export type AppMode = "carousel" | "motion" | "write";
 
 const STORAGE_KEY = "newstopost.appMode";
 
@@ -6,7 +6,9 @@ export function loadStoredAppMode(): AppMode {
   if (typeof window === "undefined") return "carousel";
   try {
     const value = window.localStorage.getItem(STORAGE_KEY);
-    if (value === "carousel" || value === "motion") return value;
+    if (value === "carousel" || value === "motion" || value === "write") {
+      return value;
+    }
     // Migrasi dari tab lama "Desain bebas"
     if (value === "studio") return "motion";
   } catch {

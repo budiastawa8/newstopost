@@ -917,3 +917,156 @@ export async function generateFreeDesignCopy(input: {
     invalidMessage: "Gagal membuat copy desain dengan Gemini.",
   });
 }
+
+// ---------- Penulis berita dari 5W+1H ----------
+
+export type NewsWriterInput = {
+  what: string;
+  who: string;
+  when: string;
+  where: string;
+  why: string;
+  how: string;
+  extra?: string;
+  tone?: "formal" | "santai" | "tegas";
+  /** Target jumlah kata (100–1500). */
+  words?: number;
+};
+
+export type NewsWriterResult = {
+  title: string;
+  paragraphs: string[];
+};
+
+const NEWS_FIELD_MAX = 600;
+
+
+function validateNewsWriterPayload(value: unknown): NewsWriterResult {
+  if (!value || typeof value !== "object") {
+    throw new Error("Respons Gemini bukan objek JSON.");
+  }
+  const record = value as { title?: unknown; paragraphs?: unknown };
+  const title =
+    typeof record.title === "string" ? record.title.replace(/\s+/g, " ").trim() : "";
+  if (title.length < 8) {
+    throw new Error("Headline terlalu pendek atau kosong.");
+  }
+  const paragraphs = coercePointStrings(record.paragraphs);
+  if (paragraphs.length < 2) {
+    throw new Error("Jumlah paragraf naskah kurang.");
+  }
+  return { title, paragraphs };
+}
+
+function buildNewsWriterPrompt(input: Required<Omit<NewsWriterInput, "extra">> & {
+  extra: string;
+}): string {
+  return [
+    "Kamu adalah jurnalis/redaktur berita Indonesia. Tulis naskah berita dalam Bahasa Indonesia baku sesuai kaidah jurnalistik dari data 5W+1H berikut.",
+    "Aturan:",
+    "- Gunakan HANYA fakta dari data yang diberikan. DILARANG mengarang angka, nama, jabatan, kutipan, atau detail yang tidak ada di data.",
+    "- Jika ada elemen yang kosong, jangan ditebak; cukup tidak disebutkan.",
+    "- Struktur piramida terbalik: paragraf pertama (lead) memuat inti what/who/when/where; paragraf berikutnya why & how, lalu konteks/penutup.",
+    "- Gaya jurnalis yang lugas dan efektif: kalimat pendek (maks ~20 kata), satu gagasan per kalimat, kata kerja aktif, langsung ke inti.",
+    "- Hindari basa-basi, kata klise, kalimat berbelit, kata mubazir, dan opini. Objektif, tanpa emoji, tanpa markdown, tanpa numbering.",
+    "- Paragraf ringkas (1–3 kalimat).",
+    "- Headline: jelas, padat, maksimal ~90 karakter, tanpa tanda kutip berlebihan.",
+    `- Nuansa: ${input.tone} (tetap lugas dan efektif).`,
+    `- Panjang: sekitar ${input.words} kata (toleransi ±10%), dibagi ke paragraf yang sesuai.`,
+    "",
+    "Data 5W+1H:",
+    `WHAT (apa): ${input.what || "-"}`,
+    `WHO (siapa): ${input.who || "-"}`,
+    `WHEN (kapan): ${input.when || "-"}`,
+    `WHERE (di mana): ${input.where || "-"}`,
+    `WHY (mengapa): ${input.why || "-"}`,
+    `HOW (bagaimana): ${input.how || "-"}`,
+    input.extra ? `Catatan/data tambahan: ${input.extra}` : "",
+    "",
+    'Output HANYA JSON murni: {"title":"...","paragraphs":["paragraf 1","paragraf 2"]}',
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
+}
+
+export async function generateNewsArticle(
+  input: NewsWriterInput,
+  deadlineMs?: number
+): Promise<NewsWriterResult> {
+  const clip = (v: string | undefined) => (v ?? "").trim().slice(0, NEWS_FIELD_MAX);
+  const data = {
+    what: clip(input.what),
+    who: clip(input.who),
+    when: clip(input.when),
+    where: clip(input.where),
+    why: clip(input.why),
+    how: clip(input.how),
+    extra: clip(input.extra),
+    tone: input.tone ?? "formal",
+    words: Math.min(1500, Math.max(100, Math.round(Number(input.words) || 300))),
+  } as const;
+
+  if (!data.what || !data.who) {
+    throw Object.assign(new Error("Isi minimal WHAT dan WHO."), { status: 400 });
+  }
+
+  const genAI = new GoogleGenerativeAI(getApiKey());
+  const prompt = buildNewsWriterPrompt(data);
+  const defaultDeadline = Date.now() + SUMMARIZE_BUDGET_MS;
+  const deadline =
+    typeof deadlineMs === "number" && Number.isFinite(deadlineMs)
+      ? Math.min(deadlineMs, defaultDeadline)
+      : defaultDeadline;
+
+  let lastError: unknown;
+
+  for (const modelId of MODEL_CANDIDATES) {
+    if (remainingMs(deadline) < 2_000) break;
+    try {
+      const model = genAI.getGenerativeModel({
+        model: modelId,
+        generationConfig: buildGenerationConfig(modelId, 0.5),
+      });
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt += 1) {
+        const left = remainingMs(deadline);
+        if (left < 2_000) {
+          throw Object.assign(
+            new Error("Waktu proses Gemini habis. Coba lagi sebentar."),
+            { status: 504 }
+          );
+        }
+        try {
+          const result = await model.generateContent(prompt, {
+            timeout: Math.min(PER_CALL_TIMEOUT_MS, left - 500),
+          });
+          return validateNewsWriterPayload(
+            extractJsonObject(result.response.text())
+          );
+        } catch (error) {
+          if (
+            !shouldRetryGeminiAttempt(error) ||
+            attempt >= maxAttemptsForError(error)
+          ) {
+            throw error;
+          }
+          await sleep(400 * 2 ** (attempt - 1));
+        }
+      }
+    } catch (error) {
+      lastError = error;
+      if (isAuthGeminiError(error)) break;
+      if ((error as { status?: number }).status === 504) {
+        if (remainingMs(deadline) < 3_000) break;
+        continue;
+      }
+      if ((error as { status?: number }).status === 400) break;
+      if (!shouldRetryGeminiAttempt(error)) break;
+    }
+  }
+
+  throwMappedGeminiFailure(lastError, {
+    overloadedMessage:
+      "Layanan Gemini sedang padat. Sudah dicoba beberapa model — coba lagi sebentar.",
+    invalidMessage: "Gagal membuat naskah berita dengan Gemini.",
+  });
+}
